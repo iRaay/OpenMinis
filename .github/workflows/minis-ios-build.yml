@@ -1,8 +1,13 @@
 name: Minis iOS Build
 
-# Repository-specific engine: it builds the fixed Minis scheme and the vendored
-# native dependencies this app links against. Nothing here is generic — the
-# project path, scheme, and dependency order are properties of this repository.
+# Repository-specific engine. It knows exactly one project (src/ios/Minis.xcodeproj),
+# one scheme (Minis), and one dependency order. Nothing is discovered at runtime.
+#
+# Speed model:
+#   * Native dependency artifacts are cached, so a repeat run skips the
+#     multi-minute FFmpeg/iSH/rclone build entirely.
+#   * DerivedData is cached, so the Swift compile is incremental.
+#   * FAST_BUILD disables the index store and dSYM generation.
 on:
   workflow_dispatch:
     inputs:
@@ -24,6 +29,11 @@ on:
         required: true
         default: false
         type: boolean
+      fast_build:
+        description: "Skip index store and dSYM generation (faster, smaller debug data)"
+        required: true
+        default: true
+        type: boolean
 
 concurrency:
   group: minis-ios-build-${{ github.ref }}
@@ -33,6 +43,7 @@ jobs:
   build:
     name: Build Minis.ipa
     runs-on: macos-latest
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
@@ -43,14 +54,17 @@ jobs:
           submodules: false
           fetch-depth: 1
 
-      - name: Resolve dependency cache key
-        id: cachekey
+      - name: Resolve cache keys
+        id: keys
         run: |
           set -euo pipefail
           SUB_SHA="$(git submodule status deps/ish 2>/dev/null | awk '{print $1}' | tr -d '-')"
-          SCRIPTS_HASH="$(shasum -a 256 deps/*.sh .gitmodules 2>/dev/null | shasum -a 256 | awk '{print $1}')"
+          DEPS_HASH="$(shasum -a 256 deps/*.sh .gitmodules 2>/dev/null | shasum -a 256 | awk '{print $1}')"
+          # App sources drive the incremental compile; deps do not affect it.
+          APP_HASH="$(find src/ios -type f \( -name '*.swift' -o -name '*.pbxproj' -o -name '*.h' -o -name '*.m' -o -name '*.xcstrings' \) -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | awk '{print $1}')"
+          echo "deps=${DEPS_HASH:0:16}" >> "$GITHUB_OUTPUT"
           echo "submodule=${SUB_SHA:-unknown}" >> "$GITHUB_OUTPUT"
-          echo "scripts=${SCRIPTS_HASH:0:16}" >> "$GITHUB_OUTPUT"
+          echo "app=${APP_HASH:0:16}" >> "$GITHUB_OUTPUT"
 
       - name: Restore native dependencies
         id: deps-cache
@@ -62,19 +76,33 @@ jobs:
             deps/frameworks
             deps/resources
             deps/lame-build
-          key: minis-deps-${{ runner.os }}-${{ steps.cachekey.outputs.submodule }}-${{ steps.cachekey.outputs.scripts }}
+          key: minis-deps-${{ runner.os }}-${{ steps.keys.outputs.submodule }}-${{ steps.keys.outputs.deps }}
           restore-keys: |
             minis-deps-${{ runner.os }}-
 
+      - name: Restore DerivedData
+        id: dd-cache
+        if: ${{ !inputs.clean_build }}
+        uses: actions/cache@v4
+        with:
+          path: build/DerivedData
+          key: minis-dd-${{ runner.os }}-${{ inputs.configuration }}-${{ steps.keys.outputs.app }}
+          restore-keys: |
+            minis-dd-${{ runner.os }}-${{ inputs.configuration }}-
+
       - name: Build native dependencies
         if: steps.deps-cache.outputs.cache-hit != 'true'
+        env:
+          SKIP_NATIVE_DEPS: "false"
         run: |
           chmod +x engine/*.sh
           ./engine/native-deps.sh
 
-      - name: Reuse cached native dependencies
+      - name: Skip native dependencies (cached)
         if: steps.deps-cache.outputs.cache-hit == 'true'
-        run: echo "Native dependency artifacts restored from cache."
+        run: |
+          chmod +x engine/*.sh
+          SKIP_NATIVE_DEPS=true ./engine/native-deps.sh
 
       - name: Verify project
         run: |
@@ -86,6 +114,7 @@ jobs:
           CONFIGURATION: ${{ inputs.configuration }}
           CLEAN_BUILD: ${{ inputs.clean_build }}
           ALLOW_PACKAGE_PLUGINS: ${{ inputs.allow_package_plugins }}
+          FAST_BUILD: ${{ inputs.fast_build }}
         run: ./engine/build.sh
 
       - name: Export IPA

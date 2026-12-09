@@ -53,6 +53,24 @@ Environment variables recognised by the engine:
 | `CONFIGURATION` | `Release` | `Release` or `Debug` |
 | `CLEAN_BUILD` | `false` | Remove DerivedData, archive, and exports first |
 | `ALLOW_PACKAGE_PLUGINS` | `false` | Pass `-skipPackagePluginValidation` |
+| `FAST_BUILD` | `false` | Disable index store and dSYM generation |
+| `SKIP_NATIVE_DEPS` | `false` | Skip the native build when artifacts exist |
+
+## Speed
+
+A cold run builds every native dependency and compiles the whole app. Repeat
+runs are cheap because:
+
+- `engine/native-deps.sh` exits immediately when `deps/libs`, `deps/include`,
+  `deps/frameworks`, and `deps/resources` are already populated — pass
+  `--clean` to force a rebuild.
+- CI caches those artifacts, so the multi-minute FFmpeg/iSH/rclone build is
+  skipped on an unchanged dependency set.
+- CI caches `build/DerivedData`, so the Swift compile is incremental.
+- `FAST_BUILD=true` (the workflow default) drops the index store and dSYM
+  generation, which is pure overhead for a sideloaded IPA.
+
+The workflow sets a 45-minute ceiling so a stuck job cannot run indefinitely.
 
 ## GitHub Actions
 

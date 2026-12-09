@@ -103,3 +103,36 @@ required_go_version() {
     fi
     echo "$REQUIRED_GO_FALLBACK"
 }
+
+
+# ----------------------------------------------------------------------------
+# Speed profile
+#
+# A cold run has to build every native dependency and compile the whole app.
+# Two switches keep repeat runs cheap without changing what is produced:
+#
+#   SKIP_NATIVE_DEPS=true   dependency artifacts are already present (restored
+#                           from cache); skip the multi-minute native build.
+#   FAST_BUILD=true         trade debuggability for speed: no index store, no
+#                           dSYM generation. The IPA is byte-comparable in
+#                           behaviour; only symbolication artefacts differ.
+# ----------------------------------------------------------------------------
+FAST_BUILD="${FAST_BUILD:-false}"
+
+case "$FAST_BUILD" in
+    true|false) ;;
+    *) echo "❌ FAST_BUILD must be true or false" >&2; exit 1 ;;
+esac
+
+# Whether the dependency artifacts Xcode links already exist. Used to decide
+# whether a native build is required at all.
+dependencies_present() {
+    [ -d "$DEPS_LIBS" ] || return 1
+    [ -d "$DEPS_INCLUDE" ] || return 1
+    [ -e "$DEPS_RESOURCES/alpine-rootfs.zip" ] || return 1
+    [ -e "$DEPS_FRAMEWORKS/Rclone.xcframework" ] || return 1
+    # FFmpeg framework presence depends on the configure flags in
+    # build_ffmpeg.sh, so any FFmpeg bundle counts.
+    ls "$DEPS_FRAMEWORKS"/FFmpeg*.xcframework >/dev/null 2>&1 || return 1
+    return 0
+}

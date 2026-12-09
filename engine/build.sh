@@ -73,6 +73,14 @@ else
     log_ok "Package plugin validation remains enabled (secure default)"
 fi
 
+# Speed switches. Both are build-setting overrides, so the produced application
+# is unchanged; only the auxiliary artefacts Xcode would generate are skipped.
+SPEED_ARGS=""
+if [ "$FAST_BUILD" = "true" ]; then
+    log_ok "FAST_BUILD=true → index store and dSYM generation disabled"
+    SPEED_ARGS="COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf"
+fi
+
 # ----------------------------------------------------------------------------
 # Archive
 # ----------------------------------------------------------------------------
@@ -93,6 +101,7 @@ xcodebuild \
     -derivedDataPath "$DERIVED_DATA_PATH" \
     -archivePath "$ARCHIVE_PATH" \
     $PLUGIN_ARGS \
+    $SPEED_ARGS \
     ENABLE_PREVIEWS=NO \
     CODE_SIGNING_ALLOWED=NO \
     CODE_SIGNING_REQUIRED=NO \

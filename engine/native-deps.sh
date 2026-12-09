@@ -28,6 +28,25 @@ fi
 log_step "🧩 Minis iOS Engine — Native Dependencies"
 
 # ----------------------------------------------------------------------------
+# Fast path: dependency artifacts already present
+# ----------------------------------------------------------------------------
+# In CI the artifacts are restored from cache, so rebuilding them would burn
+# ~9 minutes for nothing. Only an explicit --clean forces a rebuild.
+if [ "$SKIP_NATIVE_DEPS" = "true" ] && [ "$CLEAN_DEPS" != "true" ]; then
+    if dependencies_present; then
+        log_ok "SKIP_NATIVE_DEPS=true and artifacts present — skipping native build"
+        exit 0
+    fi
+    log_warn "SKIP_NATIVE_DEPS=true but artifacts are incomplete; building anyway"
+fi
+
+if [ "$CLEAN_DEPS" != "true" ] && dependencies_present; then
+    log_ok "Dependency artifacts already present — nothing to rebuild"
+    echo "   (pass --clean to force a rebuild)"
+    exit 0
+fi
+
+# ----------------------------------------------------------------------------
 # 1. Submodules (deps/ish provides the iSH kernel sources)
 # ----------------------------------------------------------------------------
 log_step "📦 Step 1/6 — Submodules"
