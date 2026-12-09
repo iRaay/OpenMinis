@@ -14,16 +14,40 @@
 # Order matters: FFmpeg links LAME, and iSH's libraries must exist before the
 # rootfs packager runs. Skipping any step produces link errors at Xcode time.
 #
-# Usage: engine/native-deps.sh [--clean]
+# Usage: engine/native-deps.sh [--clean] [--only lame|ffmpeg|ish|rootfs|rclone]
 # ============================================================================
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/config.sh"
 
+# Argument parsing. Accepted forms:
+#   native-deps.sh
+#   native-deps.sh --clean
+#   native-deps.sh --only ffmpeg
+#   native-deps.sh --clean --only rootfs
+# Flags are accepted in any order so callers do not have to remember a layout.
 CLEAN_DEPS="false"
-if [ "${1:-}" = "--clean" ]; then
-    CLEAN_DEPS="true"
-fi
+ONLY_DEP=""
+for arg in "$@"; do
+    case "$arg" in
+        --clean) CLEAN_DEPS="true" ;;
+        --only)  ;;
+        lame|ffmpeg|ish|rootfs|rclone)
+            case "$arg" in
+                lame)   ONLY_DEP="build_lame.sh" ;;
+                ffmpeg) ONLY_DEP="build_ffmpeg.sh" ;;
+                ish)    ONLY_DEP="build_ish.sh" ;;
+                rootfs) ONLY_DEP="prepare_alpine_rootfs.sh" ;;
+                rclone) ONLY_DEP="build_rclone_ios.sh" ;;
+            esac
+            ;;
+        *)
+            echo "❌ Unknown argument: $arg" >&2
+            echo "   Usage: native-deps.sh [--clean] [--only lame|ffmpeg|ish|rootfs|rclone]" >&2
+            exit 1
+            ;;
+    esac
+done
 
 log_step "🧩 Minis iOS Engine — Native Dependencies"
 
@@ -31,16 +55,16 @@ log_step "🧩 Minis iOS Engine — Native Dependencies"
 # Fast path: dependency artifacts already present
 # ----------------------------------------------------------------------------
 # In CI the artifacts are restored from cache, so rebuilding them would burn
-# ~9 minutes for nothing. Only an explicit --clean forces a rebuild.
-if [ "$SKIP_NATIVE_DEPS" = "true" ] && [ "$CLEAN_DEPS" != "true" ]; then
+# ~9 minutes for nothing. Only an explicit --clean or --only forces a rebuild.
+if [ "$ONLY_DEP" != "" ]; then
+    log_warn "Rebuilding a single dependency: $ONLY_DEP"
+elif [ "$SKIP_NATIVE_DEPS" = "true" ] && [ "$CLEAN_DEPS" != "true" ]; then
     if dependencies_present; then
         log_ok "SKIP_NATIVE_DEPS=true and artifacts present — skipping native build"
         exit 0
     fi
     log_warn "SKIP_NATIVE_DEPS=true but artifacts are incomplete; building anyway"
-fi
-
-if [ "$CLEAN_DEPS" != "true" ] && dependencies_present; then
+elif [ "$CLEAN_DEPS" != "true" ] && dependencies_present; then
     log_ok "Dependency artifacts already present — nothing to rebuild"
     echo "   (pass --clean to force a rebuild)"
     exit 0
@@ -164,14 +188,32 @@ run_dep() {
     "./deps/$1"
 }
 
-run_dep build_lame.sh
-run_dep build_ffmpeg.sh
-run_dep build_ish.sh
-run_dep prepare_alpine_rootfs.sh
+# --only lets a caller rebuild a single dependency without redoing the whole
+# chain. Dependencies outside the requested set are skipped, which is useful
+# when one library changed or failed on its own.
+should_build() {
+    [ -z "$ONLY_DEP" ] && return 0
+    [ "$ONLY_DEP" = "$1" ]
+}
+
+build_dep() {
+    local name="$1"
+    if should_build "$name"; then
+        run_dep "$name"
+    else
+        echo ""
+        echo "---------- $name (skipped: ONLY_DEP=$ONLY_DEP) ----------"
+    fi
+}
+
+build_dep build_lame.sh
+build_dep build_ffmpeg.sh
+build_dep build_ish.sh
+build_dep prepare_alpine_rootfs.sh
 
 if [ -f deps/build_rclone_ios.sh ]; then
     chmod +x deps/build_rclone_ios.sh
-    run_dep build_rclone_ios.sh
+    build_dep build_rclone_ios.sh
 else
     log_warn "deps/build_rclone_ios.sh not found — skipping Rclone."
 fi
@@ -179,6 +221,11 @@ fi
 # ----------------------------------------------------------------------------
 # 6. Verify what Xcode will link
 # ----------------------------------------------------------------------------
+if [ "$ONLY_DEP" != "" ]; then
+    log_step "✅ Single Dependency Complete ($ONLY_DEP)"
+    exit 0
+fi
+
 log_step "🔎 Step 6/6 — Verifying Artifacts"
 
 verify_paths() {

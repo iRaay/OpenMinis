@@ -56,6 +56,15 @@ Environment variables recognised by the engine:
 | `FAST_BUILD` | `false` | Disable index store and dSYM generation |
 | `SKIP_NATIVE_DEPS` | `false` | Skip the native build when artifacts exist |
 
+Rebuild a single dependency without redoing the whole chain:
+
+```sh
+./engine/native-deps.sh --only ffmpeg
+./engine/native-deps.sh --clean --only rootfs
+```
+
+Valid names: `lame`, `ffmpeg`, `ish`, `rootfs`, `rclone`.
+
 ## Speed
 
 A cold run builds every native dependency and compiles the whole app. Repeat
