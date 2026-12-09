@@ -1,0 +1,124 @@
+name: Minis iOS Build
+
+# Repository-specific engine: it builds the fixed Minis scheme and the vendored
+# native dependencies this app links against. Nothing here is generic — the
+# project path, scheme, and dependency order are properties of this repository.
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: "Xcode build configuration"
+        required: true
+        default: "Release"
+        type: choice
+        options:
+          - Release
+          - Debug
+      clean_build:
+        description: "Delete DerivedData, archive, and previous artifacts first"
+        required: true
+        default: false
+        type: boolean
+      allow_package_plugins:
+        description: "Skip Swift Package plugin validation (opt-in; off by default)"
+        required: true
+        default: false
+        type: boolean
+
+concurrency:
+  group: minis-ios-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Minis.ipa
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          # engine/native-deps.sh initialises deps/ish itself, and only that
+          # submodule — deps/proot is Android-only and is never needed here.
+          submodules: false
+          fetch-depth: 1
+
+      - name: Resolve dependency cache key
+        id: cachekey
+        run: |
+          set -euo pipefail
+          SUB_SHA="$(git submodule status deps/ish 2>/dev/null | awk '{print $1}' | tr -d '-')"
+          SCRIPTS_HASH="$(shasum -a 256 deps/*.sh .gitmodules 2>/dev/null | shasum -a 256 | awk '{print $1}')"
+          echo "submodule=${SUB_SHA:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "scripts=${SCRIPTS_HASH:0:16}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore native dependencies
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps/libs
+            deps/include
+            deps/frameworks
+            deps/resources
+            deps/lame-build
+          key: minis-deps-${{ runner.os }}-${{ steps.cachekey.outputs.submodule }}-${{ steps.cachekey.outputs.scripts }}
+          restore-keys: |
+            minis-deps-${{ runner.os }}-
+
+      - name: Build native dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          chmod +x engine/*.sh
+          ./engine/native-deps.sh
+
+      - name: Reuse cached native dependencies
+        if: steps.deps-cache.outputs.cache-hit == 'true'
+        run: echo "Native dependency artifacts restored from cache."
+
+      - name: Verify project
+        run: |
+          chmod +x engine/*.sh
+          ./engine/verify.sh
+
+      - name: Archive
+        env:
+          CONFIGURATION: ${{ inputs.configuration }}
+          CLEAN_BUILD: ${{ inputs.clean_build }}
+          ALLOW_PACKAGE_PLUGINS: ${{ inputs.allow_package_plugins }}
+        run: ./engine/build.sh
+
+      - name: Export IPA
+        run: ./engine/export.sh
+
+      - name: Resolve IPA path
+        id: ipa
+        run: |
+          set -euo pipefail
+          IPA_PATH="$(find build/export -maxdepth 1 -type f -name '*.ipa' -print -quit)"
+          if [ -z "$IPA_PATH" ]; then
+            echo "No IPA was generated." >&2
+            exit 1
+          fi
+          echo "path=$IPA_PATH" >> "$GITHUB_OUTPUT"
+          echo "name=$(basename "$IPA_PATH")" >> "$GITHUB_OUTPUT"
+          du -h "$IPA_PATH"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.ipa.outputs.name }}
+          path: ${{ steps.ipa.outputs.path }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: minis-build-logs
+          path: |
+            build/logs/
+            build/engine.env
+          if-no-files-found: warn
+          retention-days: 14
