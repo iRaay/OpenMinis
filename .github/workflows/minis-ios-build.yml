@@ -62,9 +62,14 @@ jobs:
           DEPS_HASH="$(shasum -a 256 deps/*.sh .gitmodules 2>/dev/null | shasum -a 256 | awk '{print $1}')"
           # App sources drive the incremental compile; deps do not affect it.
           APP_HASH="$(find src/ios -type f \( -name '*.swift' -o -name '*.pbxproj' -o -name '*.h' -o -name '*.m' -o -name '*.xcstrings' \) -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | awk '{print $1}')"
+          # DerivedData is tied to the toolchain: a different Xcode invalidates
+          # every compiled module, so reusing it across versions would produce
+          # stale objects or a hard failure.
+          XCODE_VERSION="$(xcodebuild -version | awk '/^Xcode /{print $2}')"
           echo "deps=${DEPS_HASH:0:16}" >> "$GITHUB_OUTPUT"
           echo "submodule=${SUB_SHA:-unknown}" >> "$GITHUB_OUTPUT"
           echo "app=${APP_HASH:0:16}" >> "$GITHUB_OUTPUT"
+          echo "xcode=${XCODE_VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Restore native dependencies
         id: deps-cache
@@ -86,9 +91,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/DerivedData
-          key: minis-dd-${{ runner.os }}-${{ inputs.configuration }}-${{ steps.keys.outputs.app }}
+          key: minis-dd-${{ runner.os }}-xcode${{ steps.keys.outputs.xcode }}-${{ inputs.configuration }}-${{ steps.keys.outputs.app }}
           restore-keys: |
-            minis-dd-${{ runner.os }}-${{ inputs.configuration }}-
+            minis-dd-${{ runner.os }}-xcode${{ steps.keys.outputs.xcode }}-${{ inputs.configuration }}-
 
       - name: Build native dependencies
         if: steps.deps-cache.outputs.cache-hit != 'true'
