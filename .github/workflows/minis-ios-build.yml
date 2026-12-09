@@ -81,9 +81,20 @@ jobs:
             deps/frameworks
             deps/resources
             deps/lame-build
+            deps/.cache
           key: minis-deps-${{ runner.os }}-${{ steps.keys.outputs.submodule }}-${{ steps.keys.outputs.deps }}
           restore-keys: |
             minis-deps-${{ runner.os }}-
+
+      # rclone pulls a large Go module graph; caching the module store keeps a
+      # cold dependency build from re-downloading it every run.
+      - name: Restore Go module cache
+        uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: minis-gomod-${{ runner.os }}-${{ hashFiles('deps/rclone-mobile/go.sum') }}
+          restore-keys: |
+            minis-gomod-${{ runner.os }}-
 
       - name: Restore DerivedData
         id: dd-cache
