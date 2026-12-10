@@ -75,9 +75,19 @@ runs are cheap because:
   `--clean` to force a rebuild.
 - CI caches those artifacts, so the multi-minute FFmpeg/iSH/rclone build is
   skipped on an unchanged dependency set.
-- CI caches `build/DerivedData`, so the Swift compile is incremental.
+- CI caches the Go module store, so rclone does not re-download its graph.
 - `FAST_BUILD=true` (the workflow default) drops the index store and dSYM
   generation, which is pure overhead for a sideloaded IPA.
+
+### Why there is no DerivedData cache
+
+It was added, measured, and removed. With `Cache hit for: minis-dd-…` in the
+log, all six targets (`Minis`, `MinisShare`, `MinisFileProvider`,
+`AgentWidgetExtension`, `SwiftAnthropic`, `SwiftMath`) still recompiled in
+full, because the app builds with **whole-module optimization**: each target
+is one compilation unit, so there is no partial compile for a restored cache
+to save. Pinning input timestamps did not change that either. ~500 MB of
+cache that never pays off is worse than no cache.
 
 The workflow sets a 45-minute ceiling so a stuck job cannot run indefinitely.
 

@@ -60,18 +60,8 @@ jobs:
           set -euo pipefail
           SUB_SHA="$(git submodule status deps/ish 2>/dev/null | awk '{print $1}' | tr -d '-')"
           DEPS_HASH="$(shasum -a 256 deps/*.sh .gitmodules 2>/dev/null | shasum -a 256 | awk '{print $1}')"
-          # App sources drive the incremental compile; deps do not affect it.
-          # Hash every tracked file under src/ios so a change to assets,
-          # plists, or storyboards invalidates the cache too — not just Swift.
-          APP_HASH="$(git ls-files -z src/ios | xargs -0 shasum -a 256 | shasum -a 256 | awk '{print $1}')"
-          # DerivedData is tied to the toolchain: a different Xcode invalidates
-          # every compiled module, so reusing it across versions would produce
-          # stale objects or a hard failure.
-          XCODE_VERSION="$(xcodebuild -version | awk '/^Xcode /{print $2}')"
           echo "deps=${DEPS_HASH:0:16}" >> "$GITHUB_OUTPUT"
           echo "submodule=${SUB_SHA:-unknown}" >> "$GITHUB_OUTPUT"
-          echo "app=${APP_HASH:0:16}" >> "$GITHUB_OUTPUT"
-          echo "xcode=${XCODE_VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Restore native dependencies
         id: deps-cache
@@ -98,16 +88,11 @@ jobs:
           restore-keys: |
             minis-gomod-${{ runner.os }}-
 
-      - name: Restore DerivedData
-        id: dd-cache
-        if: ${{ !inputs.clean_build }}
-        uses: actions/cache@v4
-        with:
-          path: build/DerivedData
-          key: minis-dd-${{ runner.os }}-xcode${{ steps.keys.outputs.xcode }}-${{ inputs.configuration }}-${{ steps.keys.outputs.app }}
-          restore-keys: |
-            minis-dd-${{ runner.os }}-xcode${{ steps.keys.outputs.xcode }}-${{ inputs.configuration }}-
-
+      # DerivedData caching was measured and removed: with `Cache hit for:
+      # minis-dd-…` the log still showed all six targets recompiling, because
+      # the app builds with whole-module optimization, so there is no partial
+      # compile for the cache to save. Keeping ~500 MB of cache that never
+      # pays off only costs storage and restore time.
       - name: Build native dependencies
         if: steps.deps-cache.outputs.cache-hit != 'true'
         env:
@@ -126,25 +111,6 @@ jobs:
         run: |
           chmod +x engine/*.sh
           ./engine/verify.sh
-
-      - name: Stabilize input timestamps
-        run: |
-          set -euo pipefail
-          # Xcode decides what to rebuild from file modification times. A fresh
-          # checkout stamps every source with the current time, and a cache
-          # restore stamps the dependency artifacts the same way — both end up
-          # newer than the objects inside a restored DerivedData, so the whole
-          # app recompiles even when nothing changed.
-          #
-          # Pinning inputs to a fixed timestamp lets a cache hit actually be
-          # reused. When sources really change, the DerivedData cache key
-          # changes too, so this cannot mask a real edit.
-          STAMP="202001010000.00"
-          git ls-files -z | xargs -0 touch -t "$STAMP"
-          for artifact_dir in deps/libs deps/include deps/frameworks deps/resources; do
-            [ -e "$artifact_dir" ] && find "$artifact_dir" -exec touch -t "$STAMP" {} + || true
-          done
-          echo "Input timestamps pinned to $STAMP"
 
       - name: Archive
         env:
