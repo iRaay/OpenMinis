@@ -61,7 +61,9 @@ jobs:
           SUB_SHA="$(git submodule status deps/ish 2>/dev/null | awk '{print $1}' | tr -d '-')"
           DEPS_HASH="$(shasum -a 256 deps/*.sh .gitmodules 2>/dev/null | shasum -a 256 | awk '{print $1}')"
           # App sources drive the incremental compile; deps do not affect it.
-          APP_HASH="$(find src/ios -type f \( -name '*.swift' -o -name '*.pbxproj' -o -name '*.h' -o -name '*.m' -o -name '*.xcstrings' \) -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | awk '{print $1}')"
+          # Hash every tracked file under src/ios so a change to assets,
+          # plists, or storyboards invalidates the cache too — not just Swift.
+          APP_HASH="$(git ls-files -z src/ios | xargs -0 shasum -a 256 | shasum -a 256 | awk '{print $1}')"
           # DerivedData is tied to the toolchain: a different Xcode invalidates
           # every compiled module, so reusing it across versions would produce
           # stale objects or a hard failure.
@@ -124,6 +126,25 @@ jobs:
         run: |
           chmod +x engine/*.sh
           ./engine/verify.sh
+
+      - name: Stabilize input timestamps
+        run: |
+          set -euo pipefail
+          # Xcode decides what to rebuild from file modification times. A fresh
+          # checkout stamps every source with the current time, and a cache
+          # restore stamps the dependency artifacts the same way — both end up
+          # newer than the objects inside a restored DerivedData, so the whole
+          # app recompiles even when nothing changed.
+          #
+          # Pinning inputs to a fixed timestamp lets a cache hit actually be
+          # reused. When sources really change, the DerivedData cache key
+          # changes too, so this cannot mask a real edit.
+          STAMP="202001010000.00"
+          git ls-files -z | xargs -0 touch -t "$STAMP"
+          for artifact_dir in deps/libs deps/include deps/frameworks deps/resources; do
+            [ -e "$artifact_dir" ] && find "$artifact_dir" -exec touch -t "$STAMP" {} + || true
+          done
+          echo "Input timestamps pinned to $STAMP"
 
       - name: Archive
         env:
