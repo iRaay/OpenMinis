@@ -3049,7 +3049,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nif [ \"${CONFIGURATION}\" = \"Debug\" ]; then\n  bash \"$SRCROOT/../../scripts/gen_debug_skill.sh\"\nelse\n  # Release: emit an empty stub so the source file always compiles.\n  OUT=\"$SRCROOT/Generated/DebugSkillGenerated.swift\"\n  mkdir -p \"$SRCROOT/Generated\"\n  printf '#if DEBUG\\nenum DebugSkillGenerated {\\n    static let skillMarkdownB64 = \"\"\\n    static let clientPythonB64 = \"\"\\n    static let clientNodeB64 = \"\"\\n    static let clientBashB64 = \"\"\\n}\\n#endif\\n' > \"$OUT\"\nfi\n";
+			shellScript = "set -eu\nif [ \"${CONFIGURATION}\" = \"Debug\" ]; then\n  bash \"$SRCROOT/../../scripts/gen_debug_skill.sh\"\nelse\n  # Release: emit an empty stub so the source file always compiles.\n  OUT=\"$SRCROOT/Generated/DebugSkillGenerated.swift\"\n  mkdir -p \"$SRCROOT/Generated\"\n  printf '#if DEBUG\\nenum DebugSkillGenerated {\\n    static let skillMarkdownB64 = \"\"\\n    static let clientPythonB64 = \"\"\\n    static let clientNodeB64 = \"\"\\n    static let clientBashB64 = \"\"\\n}\\n#endif\\n' > \"$OUT.tmp\"\n  # Only replace when changed, to avoid needless recompiles.\n  if [ ! -f \"$OUT\" ] || ! cmp -s \"$OUT.tmp\" \"$OUT\"; then mv \"$OUT.tmp\" \"$OUT\"; else rm -f \"$OUT.tmp\"; fi\nfi\n";
 		};
 		E54000AE0 /* Strip Third-Party VAD Framework Symbols */ = {
 			isa = PBXShellScriptBuildPhase;
